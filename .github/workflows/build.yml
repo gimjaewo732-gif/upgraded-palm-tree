@@ -15,30 +15,52 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Check out source
+      - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
-      - name: Install app and packager dependencies
+      - name: Find AutoSketch project
+        id: locate
+        shell: pwsh
+        run: |
+          $entry = Get-ChildItem -Path . -Filter main.py -File -Recurse |
+            Where-Object {
+              (Test-Path (Join-Path $_.DirectoryName 'assets/autosketch.ico')) -and
+              (Test-Path (Join-Path $_.DirectoryName 'installer.iss'))
+            } |
+            Select-Object -First 1
+          if (-not $entry) {
+            throw 'AutoSketch source not found. Commit main.py, installer.iss, and assets/autosketch.ico to this repository.'
+          }
+          $project = (Resolve-Path $entry.DirectoryName -Relative) -replace '^\.([\\/])?', ''
+          if ([string]::IsNullOrWhiteSpace($project)) { $project = '.' }
+          "project_dir=$project" >> $env:GITHUB_OUTPUT
+          Write-Host "Building from $project"
+
+      - name: Install build dependencies
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller==6.12.0
+          python -m pip install pyautogui==0.9.54 opencv-python==4.11.0.86 numpy==2.2.3 Pillow==11.1.0 pyinstaller==6.12.0
 
       - name: Build portable single-file app
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: >-
           pyinstaller --noconfirm --clean --onefile --windowed
           --name AutoSketch --icon assets/autosketch.ico
           --add-data "assets/autosketch.ico;assets" main.py
 
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
       - name: Build Windows installer
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         shell: pwsh
         run: |
-          choco install innosetup --yes --no-progress
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
           & $iscc /Qp installer.iss
@@ -49,8 +71,8 @@ jobs:
         with:
           name: AutoSketch-Windows
           path: |
-            dist/AutoSketch.exe
-            dist/AutoSketch-Setup.exe
+            ${{ steps.locate.outputs.project_dir }}/dist/AutoSketch.exe
+            ${{ steps.locate.outputs.project_dir }}/dist/AutoSketch-Setup.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -59,8 +81,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/AutoSketch.exe
-            dist/AutoSketch-Setup.exe
+            ${{ steps.locate.outputs.project_dir }}/dist/AutoSketch.exe
+            ${{ steps.locate.outputs.project_dir }}/dist/AutoSketch-Setup.exe
           generate_release_notes: true
-
-

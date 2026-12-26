@@ -1,0 +1,66 @@
+name: Build AutoSketch
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install app and packager dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller==6.12.0
+
+      - name: Build portable single-file app
+        run: >-
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name AutoSketch --icon assets/autosketch.ico
+          --add-data "assets/autosketch.ico;assets" main.py
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc /Qp installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload downloadable builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSketch-Windows
+          path: |
+            dist/AutoSketch.exe
+            dist/AutoSketch-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AutoSketch.exe
+            dist/AutoSketch-Setup.exe
+          generate_release_notes: true
+
+
